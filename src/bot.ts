@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import { config } from './config.js';
 import { runCodex } from './codex.js';
 import { appendSessionId, clearChatState, getChatState, updateChatState } from './state.js';
-import { chunkText, escapeMarkdownV2, isWithinRoots, normalizePath } from './utils.js';
+import { chunkText, escapeMarkdownV2, extractFinalResponse, isWithinRoots, normalizePath } from './utils.js';
 
 const inFlight = new Map<number, boolean>();
 const typingIntervals = new Map<number, NodeJS.Timeout>();
@@ -187,9 +187,10 @@ async function handleText(ctx: Context): Promise<void> {
     }
 
     const output = result.output || `No output. Exit code: ${result.code ?? 'unknown'}`;
-    const truncated = output.length > config.MAX_OUTPUT_CHARS
-      ? output.slice(0, config.MAX_OUTPUT_CHARS) + '\n...[truncated]'
-      : output;
+    const finalOnly = extractFinalResponse(output) ?? output;
+    const truncated = finalOnly.length > config.MAX_OUTPUT_CHARS
+      ? finalOnly.slice(0, config.MAX_OUTPUT_CHARS) + '\n...[truncated]'
+      : finalOnly;
 
     await sendMarkdown(ctx, truncated);
   } catch (err) {

@@ -63,3 +63,31 @@ export function isWithinRoots(target: string, roots: string[]): boolean {
     return resolvedTarget === resolvedRoot || resolvedTarget.startsWith(resolvedRoot + path.sep);
   });
 }
+
+export function extractFinalResponse(output: string): string | null {
+  const trimmed = output.trim();
+  if (!trimmed) return null;
+
+  const finalTagMatch = trimmed.match(/<final>([\s\S]*?)<\/final>/i);
+  if (finalTagMatch && finalTagMatch[1].trim()) {
+    return finalTagMatch[1].trim();
+  }
+
+  const finalRegex = /(?:^|\n)\s*(final|final answer)\s*:\s*/gi;
+  let lastIndex = -1;
+  let match: RegExpExecArray | null;
+  while ((match = finalRegex.exec(trimmed))) {
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex !== -1) {
+    const candidate = trimmed.slice(lastIndex).trim();
+    if (candidate) return candidate;
+  }
+
+  const jsonFinalMatch = trimmed.match(/"final"\s*:\s*"([\s\S]*?)"/i);
+  if (jsonFinalMatch && jsonFinalMatch[1].trim()) {
+    return jsonFinalMatch[1].trim();
+  }
+
+  return null;
+}
