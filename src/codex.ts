@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import pty from 'node-pty';
 import { config } from './config.js';
 import { splitArgs } from './utils.js';
@@ -7,6 +10,14 @@ export interface CodexResult {
   output: string;
   sessionId?: string;
   code: number | null;
+}
+
+function stripTerminalControl(input: string): string {
+  return input
+    .replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, '') // CSI
+    .replace(/\u001B\][^\u0007]*(?:\u0007|\u001B\\)/g, '') // OSC
+    .replace(/\r/g, '')
+    .trim();
 }
 
 export async function runCodex(
@@ -20,8 +31,14 @@ export async function runCodex(
   }
 
   const args: string[] = [];
+  let lastMessagePath: string | undefined;
   if (config.CODEX_MODE === 'exec') {
+    lastMessagePath = path.join(
+      os.tmpdir(),
+      `codexgram-last-message-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`
+    );
     args.push(...prefixArgs, 'exec', ...extraArgs);
+    args.push('--output-last-message', lastMessagePath);
     if (!options.skipResume) {
       args.push('resume');
       if (options.sessionId) {
@@ -45,10 +62,29 @@ export async function runCodex(
     let stdout = '';
     let stderr = '';
     let timeout: NodeJS.Timeout | undefined;
+    let settled = false;
 
     const finalize = (code: number | null) => {
+      if (settled) return;
+      settled = true;
       if (timeout) clearTimeout(timeout);
-      const combined = stdout.trim() || stderr.trim();
+      let combined = stripTerminalControl(stdout) || stripTerminalControl(stderr);
+
+      if (lastMessagePath && fs.existsSync(lastMessagePath)) {
+        try {
+          const fileOutput = fs.readFileSync(lastMessagePath, 'utf8').trim();
+          if (fileOutput) combined = fileOutput;
+        } catch {
+          // Fall back to stdout/stderr aggregation.
+        } finally {
+          try {
+            fs.unlinkSync(lastMessagePath);
+          } catch {
+            // Ignore cleanup failures.
+          }
+        }
+      }
+
       let sessionId: string | undefined;
       if (config.CODEX_SESSION_REGEX) {
         try {

@@ -187,11 +187,15 @@ async function handleText(ctx: Context): Promise<void> {
     }
 
     const output = result.output || `No output. Exit code: ${result.code ?? 'unknown'}`;
-    const truncated = output.length > config.MAX_OUTPUT_CHARS
-      ? output.slice(0, config.MAX_OUTPUT_CHARS) + '\n...[truncated]'
-      : output;
+    if (output.length > config.MAX_OUTPUT_CHARS) {
+      await sendMarkdown(
+        ctx,
+        `Final result is too long (${output.length} chars, limit ${config.MAX_OUTPUT_CHARS}). Ask for a summary, for example: "summarize the last answer in 5 bullets".`
+      );
+      return;
+    }
 
-    await sendMarkdown(ctx, truncated);
+    await sendMarkdown(ctx, output);
   } catch (err) {
     await sendMarkdown(ctx, `Error: ${String(err)}`);
   } finally {
