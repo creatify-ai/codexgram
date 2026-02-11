@@ -23,7 +23,9 @@ const ConfigSchema = z.object({
   CODEX_TIMEOUT_MS: z.coerce.number().int().positive().default(120000),
   CODEX_SESSION_REGEX: z.string().optional(),
   MAX_OUTPUT_CHARS: z.coerce.number().int().positive().default(12000),
-  PROJECT_ROOTS: z.string().optional()
+  PROJECT_ROOTS: z.string().optional(),
+  IMAGE_URL_UPLOAD_CMD: z.string().optional(),
+  IMAGE_URL_REQUIRE_HTTPS: z.coerce.boolean().default(true)
 });
 
 const raw = ConfigSchema.parse({
@@ -40,7 +42,9 @@ const raw = ConfigSchema.parse({
   CODEX_TIMEOUT_MS: process.env.CODEX_TIMEOUT_MS,
   CODEX_SESSION_REGEX: process.env.CODEX_SESSION_REGEX,
   MAX_OUTPUT_CHARS: process.env.MAX_OUTPUT_CHARS,
-  PROJECT_ROOTS: process.env.PROJECT_ROOTS
+  PROJECT_ROOTS: process.env.PROJECT_ROOTS,
+  IMAGE_URL_UPLOAD_CMD: process.env.IMAGE_URL_UPLOAD_CMD,
+  IMAGE_URL_REQUIRE_HTTPS: process.env.IMAGE_URL_REQUIRE_HTTPS
 });
 
 function resolveStateDir(input?: string): string {
@@ -78,5 +82,7 @@ export const config = {
   CODEX_TIMEOUT_MS: raw.CODEX_TIMEOUT_MS,
   CODEX_SESSION_REGEX: raw.CODEX_SESSION_REGEX,
   MAX_OUTPUT_CHARS: raw.MAX_OUTPUT_CHARS,
-  PROJECT_ROOTS: projectRoots
+  PROJECT_ROOTS: projectRoots,
+  IMAGE_URL_UPLOAD_CMD: raw.IMAGE_URL_UPLOAD_CMD,
+  IMAGE_URL_REQUIRE_HTTPS: raw.IMAGE_URL_REQUIRE_HTTPS
 };

@@ -1,10 +1,11 @@
 import { Bot, Context, InputFile } from 'grammy';
+import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { config } from './config.js';
 import { runCodex } from './codex.js';
 import { appendSessionId, clearChatState, getChatState, updateChatState } from './state.js';
-import { chunkText, escapeMarkdownV2, isWithinRoots, normalizePath } from './utils.js';
+import { chunkText, escapeMarkdownV2, isWithinRoots, normalizePath, splitArgs } from './utils.js';
 
 const inFlight = new Map<number, boolean>();
 const typingIntervals = new Map<number, NodeJS.Timeout>();
@@ -180,8 +181,48 @@ async function sendImages(ctx: Context, images: OutgoingImage[]): Promise<void> 
       await ctx.replyWithPhoto(image.source.value, { caption });
       continue;
     }
-    await ctx.replyWithPhoto(new InputFile(image.source.value), { caption });
+    try {
+      await ctx.replyWithPhoto(new InputFile(image.source.value), { caption });
+    } catch (directErr) {
+      const uploadedUrl = await uploadLocalImageToUrl(image.source.value);
+      if (!uploadedUrl) throw directErr;
+      await ctx.replyWithPhoto(uploadedUrl, { caption });
+    }
   }
+}
+
+async function uploadLocalImageToUrl(localPath: string): Promise<string | null> {
+  const uploadCmd = config.IMAGE_URL_UPLOAD_CMD?.trim();
+  if (!uploadCmd) return null;
+
+  const parts = splitArgs(uploadCmd);
+  if (!parts.length) return null;
+  const command = parts[0];
+  const rawArgs = parts.slice(1);
+  const usesPlaceholder = rawArgs.some((arg) => arg.includes('{path}'));
+  const args = usesPlaceholder
+    ? rawArgs.map((arg) => arg.replaceAll('{path}', localPath))
+    : [...rawArgs, localPath];
+
+  const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    child.on('error', (err) => resolve({ code: null, stdout, stderr: `${stderr}\n${String(err)}` }));
+  });
+
+  if (result.code !== 0) return null;
+
+  const token = result.stdout
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .find((s) => /^https?:\/\/\S+$/i.test(s));
+  if (!token) return null;
+  if (config.IMAGE_URL_REQUIRE_HTTPS && !token.toLowerCase().startsWith('https://')) return null;
+  return token;
 }
 
 async function ensureAllowed(ctx: Context): Promise<boolean> {
