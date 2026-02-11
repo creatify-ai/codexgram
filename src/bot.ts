@@ -98,16 +98,21 @@ function collectImagesFromOutput(text: string, cwd?: string): { images: Outgoing
   });
 
   // Pick up absolute/backticked paths that appear inline in sentences.
-  const inlinePathMatches = [
-    ...remainingText.matchAll(/`([^`\n]+\.(?:png|jpe?g|gif|webp))`/gi),
-    ...remainingText.matchAll(/(^|\s)(\/[^\s`'"()<>]+\.(?:png|jpe?g|gif|webp))/gi)
-  ];
-  for (const match of inlinePathMatches) {
-    const candidate = (match[1] || match[2] || '').trim();
-    if (!candidate) continue;
+  remainingText = remainingText.replace(/`([^`\n]+\.(?:png|jpe?g|gif|webp))`/gi, (full, candidate: string) => {
     const resolvedPath = resolveLocalImagePath(candidate, cwd);
-    if (resolvedPath) addLocalImage(resolvedPath);
-  }
+    if (!resolvedPath) return full;
+    addLocalImage(resolvedPath);
+    return '';
+  });
+  remainingText = remainingText.replace(
+    /(^|\s)(\/[^\s`'"()<>]+\.(?:png|jpe?g|gif|webp))/gi,
+    (full, lead: string, candidate: string) => {
+      const resolvedPath = resolveLocalImagePath(candidate, cwd);
+      if (!resolvedPath) return full;
+      addLocalImage(resolvedPath);
+      return lead;
+    }
+  );
 
   if (images.length && unresolvedMarkdownTargets.length) {
     const localBasenames = new Set(
@@ -133,6 +138,11 @@ function collectImagesFromOutput(text: string, cwd?: string): { images: Outgoing
     if (!trimmed) {
       keptLines.push(line);
       continue;
+    }
+
+    if (images.length) {
+      if (/^attached above successfully\.?$/i.test(trimmed)) continue;
+      if (/^(local file|image file|file path)\s*:?\s*$/i.test(trimmed)) continue;
     }
 
     if (isImageUrl(trimmed)) {
