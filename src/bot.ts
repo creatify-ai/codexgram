@@ -38,7 +38,6 @@ function isLikelyImagePath(value: string): boolean {
 
 function resolveLocalImagePath(raw: string, cwd?: string): string | null {
   const trimmed = raw.trim();
-  if (!isLikelyImagePath(trimmed)) return null;
   const noQuotes = trimmed.replace(/^['"]|['"]$/g, '');
   const expanded = noQuotes.startsWith('~/')
     ? path.join(process.env.HOME ?? '', noQuotes.slice(2))
@@ -48,7 +47,19 @@ function resolveLocalImagePath(raw: string, cwd?: string): string | null {
     : path.resolve(cwd ?? process.cwd(), expanded);
   if (!fs.existsSync(resolved)) return null;
   if (!fs.statSync(resolved).isFile()) return null;
+  if (!isLikelyImagePath(resolved)) return null;
   return resolved;
+}
+
+function parseMarkdownImageTarget(rawTarget: string): string {
+  const target = rawTarget.trim();
+  const angleWrapped = target.match(/^<(.+)>$/);
+  if (angleWrapped) return angleWrapped[1].trim();
+
+  // Handle optional title: ![alt](path "title") or ![alt](path 'title')
+  const withTitle = target.match(/^(.+?)\s+(?:"[^"]*"|'[^']*')$/);
+  if (withTitle) return withTitle[1].trim();
+  return target;
 }
 
 function collectImagesFromOutput(text: string, cwd?: string): { images: OutgoingImage[]; remainingText: string } {
@@ -56,9 +67,9 @@ function collectImagesFromOutput(text: string, cwd?: string): { images: Outgoing
   const seen = new Set<string>();
   let remainingText = text;
 
-  const markdownImageRegex = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
-  remainingText = remainingText.replace(markdownImageRegex, (_, alt: string, target: string) => {
-    const candidate = target.trim();
+  const markdownImageRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
+  remainingText = remainingText.replace(markdownImageRegex, (_, alt: string, rawTarget: string) => {
+    const candidate = parseMarkdownImageTarget(rawTarget);
     if (isImageUrl(candidate)) {
       const key = `url:${candidate}`;
       if (!seen.has(key)) {
