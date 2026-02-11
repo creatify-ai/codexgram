@@ -66,9 +66,17 @@ function collectImagesFromOutput(text: string, cwd?: string): { images: Outgoing
   const images: OutgoingImage[] = [];
   const seen = new Set<string>();
   let remainingText = text;
+  const unresolvedMarkdownTargets: Array<{ alt?: string; target: string; raw: string }> = [];
+
+  function addLocalImage(resolvedPath: string, caption?: string): void {
+    const key = `file:${resolvedPath}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    images.push({ source: { type: 'file', value: resolvedPath }, caption });
+  }
 
   const markdownImageRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
-  remainingText = remainingText.replace(markdownImageRegex, (_, alt: string, rawTarget: string) => {
+  remainingText = remainingText.replace(markdownImageRegex, (fullMatch: string, alt: string, rawTarget: string) => {
     const candidate = parseMarkdownImageTarget(rawTarget);
     if (isImageUrl(candidate)) {
       const key = `url:${candidate}`;
@@ -81,16 +89,43 @@ function collectImagesFromOutput(text: string, cwd?: string): { images: Outgoing
 
     const resolvedPath = resolveLocalImagePath(candidate, cwd);
     if (resolvedPath) {
-      const key = `file:${resolvedPath}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        images.push({ source: { type: 'file', value: resolvedPath }, caption: alt.trim() || undefined });
-      }
+      addLocalImage(resolvedPath, alt.trim() || undefined);
       return '';
     }
 
-    return _;
+    unresolvedMarkdownTargets.push({ alt: alt.trim() || undefined, target: candidate, raw: fullMatch });
+    return fullMatch;
   });
+
+  // Pick up absolute/backticked paths that appear inline in sentences.
+  const inlinePathMatches = [
+    ...remainingText.matchAll(/`([^`\n]+\.(?:png|jpe?g|gif|webp))`/gi),
+    ...remainingText.matchAll(/(^|\s)(\/[^\s`'"()<>]+\.(?:png|jpe?g|gif|webp))/gi)
+  ];
+  for (const match of inlinePathMatches) {
+    const candidate = (match[1] || match[2] || '').trim();
+    if (!candidate) continue;
+    const resolvedPath = resolveLocalImagePath(candidate, cwd);
+    if (resolvedPath) addLocalImage(resolvedPath);
+  }
+
+  if (images.length && unresolvedMarkdownTargets.length) {
+    const localBasenames = new Set(
+      images
+        .filter((img) => img.source.type === 'file')
+        .map((img) => path.basename(img.source.value))
+    );
+    for (const unresolved of unresolvedMarkdownTargets) {
+      if (!localBasenames.has(path.basename(unresolved.target))) continue;
+      if (unresolved.alt) {
+        const existing = images.find(
+          (img) => img.source.type === 'file' && path.basename(img.source.value) === path.basename(unresolved.target)
+        );
+        if (existing && !existing.caption) existing.caption = unresolved.alt;
+      }
+      remainingText = remainingText.replace(unresolved.raw, '');
+    }
+  }
 
   const keptLines: string[] = [];
   for (const line of remainingText.split('\n')) {
