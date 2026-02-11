@@ -1,5 +1,6 @@
-import { Bot, Context } from 'grammy';
+import { Bot, Context, InputFile } from 'grammy';
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { config } from './config.js';
 import { runCodex } from './codex.js';
 import { appendSessionId, clearChatState, getChatState, updateChatState } from './state.js';
@@ -19,6 +20,111 @@ async function sendMarkdown(ctx: Context, text: string): Promise<void> {
   const chunks = chunkText(escaped, 3500);
   for (const chunk of chunks) {
     await ctx.reply(chunk, { parse_mode: 'MarkdownV2' });
+  }
+}
+
+type OutgoingImage = {
+  source: { type: 'url'; value: string } | { type: 'file'; value: string };
+  caption?: string;
+};
+
+function isImageUrl(value: string): boolean {
+  return /^https?:\/\/\S+\.(?:png|jpe?g|gif|webp)(?:\?\S*)?$/i.test(value);
+}
+
+function isLikelyImagePath(value: string): boolean {
+  return /^(?:~\/|\.{1,2}\/|\/)?[^\n]+\.(?:png|jpe?g|gif|webp)$/i.test(value);
+}
+
+function resolveLocalImagePath(raw: string, cwd?: string): string | null {
+  const trimmed = raw.trim();
+  if (!isLikelyImagePath(trimmed)) return null;
+  const noQuotes = trimmed.replace(/^['"]|['"]$/g, '');
+  const expanded = noQuotes.startsWith('~/')
+    ? path.join(process.env.HOME ?? '', noQuotes.slice(2))
+    : noQuotes;
+  const resolved = path.isAbsolute(expanded)
+    ? expanded
+    : path.resolve(cwd ?? process.cwd(), expanded);
+  if (!fs.existsSync(resolved)) return null;
+  if (!fs.statSync(resolved).isFile()) return null;
+  return resolved;
+}
+
+function collectImagesFromOutput(text: string, cwd?: string): { images: OutgoingImage[]; remainingText: string } {
+  const images: OutgoingImage[] = [];
+  const seen = new Set<string>();
+  let remainingText = text;
+
+  const markdownImageRegex = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+  remainingText = remainingText.replace(markdownImageRegex, (_, alt: string, target: string) => {
+    const candidate = target.trim();
+    if (isImageUrl(candidate)) {
+      const key = `url:${candidate}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        images.push({ source: { type: 'url', value: candidate }, caption: alt.trim() || undefined });
+      }
+      return '';
+    }
+
+    const resolvedPath = resolveLocalImagePath(candidate, cwd);
+    if (resolvedPath) {
+      const key = `file:${resolvedPath}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        images.push({ source: { type: 'file', value: resolvedPath }, caption: alt.trim() || undefined });
+      }
+      return '';
+    }
+
+    return _;
+  });
+
+  const keptLines: string[] = [];
+  for (const line of remainingText.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      keptLines.push(line);
+      continue;
+    }
+
+    if (isImageUrl(trimmed)) {
+      const key = `url:${trimmed}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        images.push({ source: { type: 'url', value: trimmed } });
+      }
+      continue;
+    }
+
+    const resolvedPath = resolveLocalImagePath(trimmed, cwd);
+    if (resolvedPath) {
+      const key = `file:${resolvedPath}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        images.push({ source: { type: 'file', value: resolvedPath } });
+      }
+      continue;
+    }
+
+    keptLines.push(line);
+  }
+
+  return {
+    images,
+    remainingText: keptLines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  };
+}
+
+async function sendImages(ctx: Context, images: OutgoingImage[]): Promise<void> {
+  for (const image of images) {
+    const caption = image.caption?.slice(0, 1000);
+    if (image.source.type === 'url') {
+      await ctx.replyWithPhoto(image.source.value, { caption });
+      continue;
+    }
+    await ctx.replyWithPhoto(new InputFile(image.source.value), { caption });
   }
 }
 
@@ -190,8 +296,21 @@ async function handleText(ctx: Context): Promise<void> {
     const truncated = output.length > config.MAX_OUTPUT_CHARS
       ? output.slice(0, config.MAX_OUTPUT_CHARS) + '\n...[truncated]'
       : output;
+    const { images, remainingText } = collectImagesFromOutput(truncated, state.workingDirectory);
 
-    await sendMarkdown(ctx, truncated);
+    if (images.length) {
+      try {
+        await sendImages(ctx, images);
+      } catch (imageErr) {
+        await sendMarkdown(ctx, `Image send failed: ${String(imageErr)}`);
+      }
+    }
+
+    if (remainingText) {
+      await sendMarkdown(ctx, remainingText);
+    } else if (!images.length) {
+      await sendMarkdown(ctx, 'No output.');
+    }
   } catch (err) {
     await sendMarkdown(ctx, `Error: ${String(err)}`);
   } finally {

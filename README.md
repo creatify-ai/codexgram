@@ -9,6 +9,7 @@ Telegram bot that proxies your local Codex CLI input/output.
 - `/new` starts a fresh Codex session on the next message
 - `/continue` shows the current session id
 - `/status` shows current settings
+- Sends images to Telegram when Codex output includes `![caption](image-path-or-url)` or a standalone image URL/path line
 
 ## Setup
 
