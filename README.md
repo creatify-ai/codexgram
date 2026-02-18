@@ -9,6 +9,8 @@ Telegram bot that proxies your local Codex CLI input/output.
 - `/new` starts a fresh Codex session on the next message
 - `/continue` shows the current session id
 - `/status` shows current settings
+- Sends images to Telegram when Codex output includes `![caption](image-path-or-url)` or a standalone image URL/path line
+- Optional secure URL uploader fallback for local images (only when direct Telegram upload fails)
 
 ## Setup
 
@@ -34,6 +36,9 @@ npm run dev
 - Default mode is `CODEX_MODE=exec`, which avoids TTY issues and uses Codex's built-in session resume.
 - If you switch to `CODEX_MODE=interactive`, keep `CODEX_USE_PTY=true` and `CODEX_USE_SCRIPT=true` to emulate a TTY.
 - Use `PROMPT_PREFIX` to steer Codex responses (for example, avoid mentioning sandboxes).
+- For image URL fallback, set `IMAGE_URL_UPLOAD_CMD` to a local command that prints a public URL.
+- `IMAGE_URL_UPLOAD_CMD` is executed with `spawn` (no shell), and `{path}` can be used as a placeholder for the local image path.
+- Keep `IMAGE_URL_REQUIRE_HTTPS=true` (default) to reject non-HTTPS URLs from uploader output.
 
 ## Launchctl (macOS)
 
